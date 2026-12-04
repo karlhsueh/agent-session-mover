@@ -133,6 +133,7 @@ function registerSessionHandlers(service: SessionService): void {
 
   ipcMain.handle(CHANNELS.listSessions, (event, agent: unknown) => service.listSessions(agent, emitter(event)))
   ipcMain.handle(CHANNELS.previewSession, (_event, key: unknown) => service.previewSession(key))
+  ipcMain.handle(CHANNELS.checkExport, (_event, keys: unknown) => service.checkExport(keys))
   ipcMain.handle(CHANNELS.exportSessions, async (event, keys: unknown) => {
     const result = await service.exportSessions(
       keys,

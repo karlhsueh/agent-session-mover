@@ -29,9 +29,11 @@ const plan: ImportPreview = {
     targetCwd: folders[n]!,
     warnings: n === 1 ? [{ code: 'target-cwd-missing', path: '/Users/me/code/web' }] : [],
   })),
+  memory: [],
 }
 const result: ImportResult = {
   runId: 'r',
+  memory: [],
   backupDir: '/Users/me/backups/r',
   outcomes: [
     { key: key(1), status: 'created', action: { kind: 'create' }, backupDir: null, resumeCommand: "cd '/Users/me/code/web' && claude --resume a" },

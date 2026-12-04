@@ -1,7 +1,7 @@
 import { ArchiveError } from './archive/archive'
 import { TarError } from './archive/tar'
 import { createDiscovery, type DiscoveryOptions } from './core/discovery'
-import { exportSessions, type CoreContext } from './core/export'
+import { checkExport, exportSessions, type CoreContext } from './core/export'
 import {
   closeArchive,
   defaultExists,
@@ -19,7 +19,7 @@ import { previewArchivedSession, previewStoredSession } from './core/preview-ses
 import type { ArchiveLimits } from './archive/archive'
 import { InputError, parseAgent, parseFolder, parseImportRequests, parseKey, parseKeys, parseMappings, parseToken } from './ipc-input'
 import type { ApiError, ApiResult, ExportOutcome, OpenArchiveOutcome } from '../shared/ipc'
-import type { ArchiveToken, ImportPreview, ImportResult, ProgressEvent, SessionList, SessionPreview } from '../shared/sessions'
+import type { ArchiveToken, ExportCheck, ImportPreview, ImportResult, ProgressEvent, SessionList, SessionPreview } from '../shared/sessions'
 import path from 'node:path'
 
 export type Emit = (event: ProgressEvent) => void
@@ -30,6 +30,8 @@ export interface SessionService {
   listSessions(agent: unknown, emit: Emit): Promise<ApiResult<SessionList>>
   previewSession(key: unknown): Promise<ApiResult<SessionPreview>>
   previewArchiveSession(token: unknown, key: unknown): Promise<ApiResult<SessionPreview>>
+  /** Read-only. The notes and unpushed work that matter for these sessions, from the last listing. */
+  checkExport(keys: unknown): Promise<ApiResult<ExportCheck>>
   exportSessions(keys: unknown, chooseDestination: () => Promise<string | null>, emit: Emit): Promise<ApiResult<ExportOutcome>>
   openArchive(chooseArchive: () => Promise<string | null>, emit: Emit): Promise<ApiResult<OpenArchiveOutcome>>
   previewImport(token: unknown, mappings: unknown, emit?: (event: ProgressEvent) => void): Promise<ApiResult<ImportPreview>>
@@ -96,6 +98,15 @@ export function createSessionService(
         const preview = await previewArchivedSession(context, opened, key)
         if (!preview) throw new InputError(`The archive has no session ${key}.`)
         return preview
+      })
+    },
+
+    checkExport(keysInput) {
+      return attempt(async () => {
+        const keys = new Set<string>(parseKeys(keysInput))
+        const agents = [...new Set([...keys].map((key) => parseKey(key).agent))]
+        const lists = await Promise.all(agents.map((agent) => discovery.list(agent)))
+        return checkExport(context, lists.flatMap((list) => list.sessions).filter((session) => keys.has(session.key)))
       })
     },
 

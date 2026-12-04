@@ -33,7 +33,8 @@ export interface CollectedSession {
 export type ContentTransform = (input: AsyncIterable<Buffer>) => AsyncIterable<Buffer>
 
 export interface TargetFile {
-  role: FileRole
+  /** `memory` for a project memory note, which belongs to no one session. */
+  role: FileRole | 'memory'
   /** Computed by the provider from validated parts. Never a path copied from the archive. */
   path: StorePath
   /** The archive blob the bytes come from. */
@@ -118,8 +119,18 @@ export interface Scan {
   facts<T>(kind: string, file: FileStamp, derive: () => Promise<T>): Promise<T>
 }
 
+/** Where an agent keeps notes for a project folder. */
+export interface MemoryLayout {
+  /** The store folder holding the notes for a project folder on this machine. */
+  dir(projectFolder: string): StorePath
+  /** The note that lists the others. Import adds the lines for the notes it adds when both copies have one. */
+  index: string
+}
+
 export interface Provider {
   readonly agent: AgentId
+  /** Absent for an agent that keeps no per-project notes. */
+  readonly memory?: MemoryLayout
   /** Bump when what `discover` derives from a file changes, so facts kept from an older version are dropped. */
   readonly factsVersion: number
   /** Absolute store root on this machine. The store may not exist yet. */

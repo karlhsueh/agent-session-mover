@@ -4,7 +4,7 @@ import { type CloneTarget, cloneTarget, existingFolderHint, missingFolderHint } 
 import { accountFor, type FolderGroup, quietSummary, type ResultEntry } from '../model/result'
 import type { Screen } from '../state'
 import { CommandLine, CopyButton } from './common'
-import { Fold, HintLine } from './ImportParts'
+import { Fold, HintLine, MemoryPanel } from './ImportParts'
 
 type DoneScreen = Extract<Screen, { kind: 'import-done' }>
 
@@ -60,10 +60,12 @@ export function ImportDone({ screen, onDone }: { screen: DoneScreen; onDone: () 
           </Fold>
         )}
 
+        <MemoryPanel memory={result.memory.filter((entry) => entry.status !== 'unchanged' || entry.kept > 0)} home={home} />
+
         {result.backupDir && (
           <p className="backups dim">
             <span className="truncate">
-              Backups of replaced copies are in <code className="selectable">{tildePath(result.backupDir, home)}</code>
+              Backups of the files import replaced or changed are in <code className="selectable">{tildePath(result.backupDir, home)}</code>
             </span>
             <button type="button" className="button ghost small" onClick={() => void window.api.revealBackups()}>
               {REVEAL_LABEL}

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip, createGzip } from 'node:zlib'
-import { isSha256, type Manifest, parseManifest, type Sha256 } from '../core/manifest'
+import { isSha256, type Manifest, manifestBlobs, parseManifest, type Sha256 } from '../core/manifest'
 import { readAll, readRange, writeHashed } from '../core/streams'
 import { MAX_TAR_ENTRY, readTar, type TarEntryInput, writeTar } from './tar'
 
@@ -175,7 +175,7 @@ async function extractInto(
         if (entry.name !== MANIFEST_ENTRY) throw new ArchiveError('Archive does not start with manifest.json')
         if (entry.size > limits.manifestBytes) throw new ArchiveError('manifest.json is larger than the size limit')
         manifest = parseManifest(JSON.parse((await readAll(entry.body)).toString('utf8')))
-        expected = new Map(manifest.sessions.flatMap((session) => session.files.map((file) => [file.sha256, file.size])))
+        expected = manifestBlobs(manifest)
         let declared = 0
         for (const size of expected.values()) {
           if (size > limits.entryBytes) throw new ArchiveError('Archive has a file larger than the size limit')

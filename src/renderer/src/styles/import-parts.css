@@ -191,6 +191,15 @@
   color: var(--warn);
 }
 
+.verdict-notes-blocked {
+  color: var(--bad);
+}
+
+.verdict-notes {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .verdict-keep,
 .verdict-identical,
 .verdict-blocked,

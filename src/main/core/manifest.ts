@@ -2,7 +2,9 @@ import { type AgentId, type ClientKind, isAgentId, isSessionId } from '../../sha
 import { parseStorePath, type StorePath } from './paths'
 
 export const MANIFEST_FORMAT = 'agent-sessions-archive'
-export const MANIFEST_VERSION = 1
+/** Version 2 adds `memories`. Export writes 1 when an archive has none, so older versions of the app still open it. */
+export const MANIFEST_VERSIONS = [1, 2] as const
+export type ManifestVersion = (typeof MANIFEST_VERSIONS)[number]
 
 /** Every file role, keyed by the agent that may use it. The validator rejects a role under the wrong agent. */
 export const ROLES_BY_AGENT = {
@@ -61,13 +63,31 @@ export interface ManifestRepo {
   remote: string
 }
 
+/** One note in a project's memory folder. `name` is a plain file name, never a path. */
+export interface ManifestMemoryFile {
+  name: string
+  sha256: Sha256
+  size: number
+  mtimeMs: number
+}
+
+/** The notes an agent keeps for one project folder. Every session in that project reads them. */
+export interface ManifestMemory {
+  agent: AgentId
+  /** The project folder on the source computer: the git repo's top folder, or the session's folder outside a repo. */
+  folder: string
+  files: ManifestMemoryFile[]
+}
+
 export interface Manifest {
   format: typeof MANIFEST_FORMAT
-  version: typeof MANIFEST_VERSION
+  version: ManifestVersion
   createdAt: string
   appVersion: string
   source: ManifestSource
   sessions: ManifestSession[]
+  /** Empty in version 1. */
+  memories: ManifestMemory[]
 }
 
 export class ManifestError extends Error {}
@@ -81,7 +101,8 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}
 export function parseManifest(input: unknown): Manifest {
   const root = record(input, 'manifest')
   if (root.format !== MANIFEST_FORMAT) fail('manifest.format', 'is not an Agent Session Mover archive')
-  if (root.version !== MANIFEST_VERSION) fail('manifest.version', `must be ${MANIFEST_VERSION}`)
+  const version = root.version
+  if (!MANIFEST_VERSIONS.includes(version as ManifestVersion)) fail('manifest.version', `must be one of ${MANIFEST_VERSIONS.join(', ')}. A newer version of the app may have written this archive`)
   const sourceRecord = record(root.source, 'manifest.source')
   const sep = sourceRecord.sep
   if (sep !== '/' && sep !== '\\') fail('manifest.source.sep', 'must be / or \\')
@@ -104,8 +125,17 @@ export function parseManifest(input: unknown): Manifest {
   if (!Array.isArray(sessionsInput) || sessionsInput.length > MAX_SESSIONS) fail('manifest.sessions', 'must be a list')
   const sessions = sessionsInput.map((value, index) => parseSession(value, `manifest.sessions[${index}]`))
 
+  const memoriesInput = version === 1 ? [] : root.memories
+  if (!Array.isArray(memoriesInput) || memoriesInput.length > MAX_SESSIONS) fail('manifest.memories', 'must be a list')
+  const memories = memoriesInput.map((value, index) => parseMemory(value, `manifest.memories[${index}]`))
+
   const seenSessions = new Set<string>()
   const sizeBySha = new Map<string, number>()
+  const checkSize = (sha256: Sha256, size: number, where: string) => {
+    const known = sizeBySha.get(sha256)
+    if (known !== undefined && known !== size) fail(where, 'has a size that disagrees with its hash')
+    sizeBySha.set(sha256, size)
+  }
   for (const session of sessions) {
     const key = `${session.agent}:${session.id}`
     if (seenSessions.has(key)) fail('manifest.sessions', `lists ${key} twice`)
@@ -114,20 +144,70 @@ export function parseManifest(input: unknown): Manifest {
     for (const file of session.files) {
       if (seenPaths.has(file.path)) fail(`${key} files`, `list ${file.path} twice`)
       seenPaths.add(file.path)
-      const known = sizeBySha.get(file.sha256)
-      if (known !== undefined && known !== file.size) fail(`${key} ${file.path}`, 'has a size that disagrees with its hash')
-      sizeBySha.set(file.sha256, file.size)
+      checkSize(file.sha256, file.size, `${key} ${file.path}`)
     }
+  }
+  const seenMemories = new Set<string>()
+  for (const memory of memories) {
+    const key = `${memory.agent} ${memory.folder}`
+    if (seenMemories.has(key)) fail('manifest.memories', `lists ${key} twice`)
+    seenMemories.add(key)
+    for (const file of memory.files) checkSize(file.sha256, file.size, `memory ${key} ${file.name}`)
   }
 
   return {
     format: MANIFEST_FORMAT,
-    version: MANIFEST_VERSION,
+    version: version as ManifestVersion,
     createdAt: time(root.createdAt, 'manifest.createdAt'),
     appVersion: text(root.appVersion, 'manifest.appVersion'),
     source,
     sessions,
+    memories,
   }
+}
+
+/** Every blob the manifest names, by hash, with its size. */
+export function manifestBlobs(manifest: Manifest): Map<Sha256, number> {
+  const files = [...manifest.sessions.flatMap((session) => session.files), ...manifest.memories.flatMap((memory) => memory.files)]
+  return new Map(files.map((file) => [file.sha256, file.size]))
+}
+
+const MAX_MEMORY_FILES = 1000
+
+/** A plain file name a store path can hold as one segment, not hidden. */
+export function isMemoryFileName(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 255 && !value.startsWith('.') && parseStorePath(value) !== null
+}
+
+function parseMemory(input: unknown, where: string): ManifestMemory {
+  const value = record(input, where)
+  if (!isAgentId(value.agent)) fail(`${where}.agent`, 'is not a known agent')
+  const files = value.files
+  if (!Array.isArray(files) || files.length === 0 || files.length > MAX_MEMORY_FILES) fail(`${where}.files`, 'must be a non-empty list')
+  const names = new Set<string>()
+  return {
+    agent: value.agent,
+    folder: text(value.folder, `${where}.folder`),
+    files: files.map((input, index) => {
+      const at = `${where}.files[${index}]`
+      const file = record(input, at)
+      if (!isMemoryFileName(file.name)) fail(`${at}.name`, 'is not a plain file name')
+      // Windows and macOS folders ignore case, so two names that differ only in case would land on one file.
+      if (names.has(file.name.toLowerCase())) fail(`${at}.name`, 'repeats a name')
+      names.add(file.name.toLowerCase())
+      const { sha256, size, mtimeMs } = blobFacts(file, at)
+      return { name: file.name, sha256, size, mtimeMs }
+    }),
+  }
+}
+
+function blobFacts(value: Record<string, unknown>, where: string): { sha256: Sha256; size: number; mtimeMs: number } {
+  if (!isSha256(value.sha256)) fail(`${where}.sha256`, 'is not a lowercase sha256 hex digest')
+  if (!Number.isSafeInteger(value.size) || (value.size as number) < 0) fail(`${where}.size`, 'must be a non-negative integer')
+  if (typeof value.mtimeMs !== 'number' || !Number.isFinite(value.mtimeMs) || value.mtimeMs < 0) {
+    fail(`${where}.mtimeMs`, 'must be a non-negative number')
+  }
+  return { sha256: value.sha256, size: value.size as number, mtimeMs: value.mtimeMs }
 }
 
 function parseSession(input: unknown, where: string): ManifestSession {
@@ -165,12 +245,7 @@ function parseFile(input: unknown, agent: AgentId, where: string): ManifestFile 
   if (typeof value.role !== 'string' || !roles.includes(value.role)) fail(`${where}.role`, `is not a ${agent} file role`)
   const path = parseStorePath(value.path)
   if (!path) fail(`${where}.path`, 'is not a safe store-relative path')
-  if (!isSha256(value.sha256)) fail(`${where}.sha256`, 'is not a lowercase sha256 hex digest')
-  if (!Number.isSafeInteger(value.size) || (value.size as number) < 0) fail(`${where}.size`, 'must be a non-negative integer')
-  if (typeof value.mtimeMs !== 'number' || !Number.isFinite(value.mtimeMs) || value.mtimeMs < 0) {
-    fail(`${where}.mtimeMs`, 'must be a non-negative number')
-  }
-  return { role: value.role as FileRole, path, sha256: value.sha256, size: value.size as number, mtimeMs: value.mtimeMs }
+  return { role: value.role as FileRole, path, ...blobFacts(value, where) }
 }
 
 function computerName(value: unknown, where: string): string {

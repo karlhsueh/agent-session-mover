@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react'
-import type { FolderHint } from '../model/importing'
+import type { MemoryImportOutcome, MemoryImportPreview } from '../../../shared/sessions'
+import { tildePath } from '../model/format'
+import { type FolderHint, memoryRow } from '../model/importing'
 import { CommandText, CopyButton } from './common'
 
 export function HintLine({ hint }: { hint: FolderHint }) {
@@ -33,5 +35,34 @@ export function Fold({ id, summary, children }: { id: string; summary: ReactNode
         </div>
       )}
     </div>
+  )
+}
+
+/** Claude Code's notes for each project, which import adds beside the sessions and never overwrites. */
+export function MemoryPanel({ memory, home }: { memory: readonly (MemoryImportPreview | MemoryImportOutcome)[]; home: string }) {
+  if (memory.length === 0) return null
+  return (
+    <section className="panel" aria-labelledby="memory-heading">
+      <header className="panel-head">
+        <h2 id="memory-heading">Project memory</h2>
+        <span className="dim">Notes Claude Code saved about each project. Import adds the ones this computer lacks.</span>
+      </header>
+      <ul className="plan">
+        {memory.map((entry) => {
+          const { badge, text } = memoryRow(entry)
+          return (
+            <li key={entry.folder} className="outcome" data-folder={entry.folder}>
+              <span className="outcome-head">
+                <span className={`badge tone-${badge.tone}`}>{badge.label}</span>
+                <span className="plan-title truncate" title={entry.targetFolder ?? entry.folder}>
+                  {tildePath(entry.targetFolder ?? entry.folder, home)}
+                </span>
+              </span>
+              <span className="plan-message">{text}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }

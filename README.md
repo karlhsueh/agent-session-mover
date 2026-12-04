@@ -18,9 +18,12 @@ Coding agents keep each session on the machine where it ran. Agent Session Mover
 - **Map folders.** Your code may live at a different path on the other computer. Import asks where each project lives there, and can create a folder that is missing.
 - **Safe import.** The app writes nothing until you start the import. When this computer already has a different copy of a session, it keeps that copy unless you choose Replace. An import that fails partway rolls back, and replacing an existing session keeps a backup of the old copy.
 - **Subagents included.** An export includes the subagents each session started.
+- **Project memory included.** Claude Code's notes about each project go with its sessions. Import adds the notes the other computer lacks and never overwrites one it has.
 - **Local only.** Your sessions never leave this computer unless you move the archive yourself. The only network request is the check for a new version on GitHub.
 
-The archive moves conversations, not code. Push your changes before you export and pull them on the other computer before you resume, or copy the project folder if it is not in git. A session resumed in an empty or outdated folder reads and edits the wrong files.
+The archive moves conversations, not code. Push your changes before you export and pull them on the other computer before you resume, or copy the project folder if it is not in git. A session resumed in an empty or outdated folder reads and edits the wrong files. The export screen lists each project with changes not committed, commits not pushed, or no remote.
+
+Skills, agents, commands, `CLAUDE.md`, `AGENTS.md`, and `.mcp.json` inside a project move with its repo when you commit them. Your own skills, plugins, MCP servers, and settings in `~/.claude` and `~/.codex` stay behind, because they can run code or hold tokens. Install them again on the other computer.
 
 ## Before you share an archive
 
@@ -72,7 +75,7 @@ These are the only two. Cursor and other agents are not supported yet. Cloud ses
 
 ### A session is missing
 
-Claude Code deletes a session's transcript 30 days after its last activity. It keeps the project's folder under `~/.claude/projects`, so a project can have a folder there with only `memory/` inside and no sessions to export. To keep sessions longer, set `cleanupPeriodDays` in `~/.claude/settings.json`, for example to `365`. Codex keeps its sessions and compresses ones that have been idle for a week, which the app reads as usual.
+Claude Code deletes a session's transcript 30 days after its last activity. It keeps the project's folder under `~/.claude/projects`, so a project can have a folder there with only `memory/` inside and no sessions to export. Its notes move only with a session from that project. To keep sessions longer, set `cleanupPeriodDays` in `~/.claude/settings.json`, for example to `365`. Codex keeps its sessions and compresses ones that have been idle for a week, which the app reads as usual.
 
 If you set `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in your shell profile, an app opened from the Dock or a desktop launcher may not see it, and then looks in the default folder. Open the app from that shell instead, for example with `open -a "Agent Session Mover"` on macOS.
 

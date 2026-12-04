@@ -2,11 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ConflictChoice, ImportRequest, PathMapping, ProgressEvent, SessionKey } from '../../../shared/sessions'
 import { useHomeDir, usePreviews } from '../hooks'
 import { IS_MAC, MOD, platformLabel, plural, shortDateTime } from '../model/format'
-import { conflictChoice, conflictKeys, isActionable, planRank, runSummary, selectedForImport, verdict } from '../model/importing'
+import { conflictChoice, conflictKeys, isActionable, memoryVerdict, planRank, runSummary, selectedForImport, verdict } from '../model/importing'
 import { projectLabels } from '../model/scope'
 import { shownPreview, type PreviewScreen } from '../state'
 import { ErrorBanner, Kbd, ProgressBar, Sheet } from './common'
-import { Fold } from './ImportParts'
+import { Fold, MemoryPanel } from './ImportParts'
 import { MappingEditor } from './MappingEditor'
 import { ConflictBar, PlanRow } from './PlanRow'
 
@@ -54,6 +54,8 @@ export function ImportPreview({ screen, running, progress, onMappingChange, onTo
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const canRun = requests.length > 0 && state.status === 'ready'
   const run = runSummary(preview, requests)
+  const memory = (preview?.memory ?? []).filter((entry) => entry.sessions.some((key) => requests.some((request) => request.key === key)))
+  const notes = state.status === 'ready' ? memoryVerdict(memory) : null
   const labels = projectLabels(archive.summary.sessions)
   // The suggestions main made when the archive opened, so leaving can tell what the user changed.
   const [suggested] = useState(screen.mappings)
@@ -152,6 +154,12 @@ export function ImportPreview({ screen, running, progress, onMappingChange, onTo
               </span>
             ))
           )}
+          {notes && (
+            <span className={notes.blocked ? 'verdict-part verdict-notes-blocked' : 'verdict-part verdict-notes'}>
+              {parts.length > 0 && <span className="verdict-sep" aria-hidden="true">·</span>}
+              {notes.text}
+            </span>
+          )}
         </p>
 
         {screen.error && <ErrorBanner error={screen.error} onDismiss={onDismissError} />}
@@ -188,6 +196,8 @@ export function ImportPreview({ screen, running, progress, onMappingChange, onTo
                 </div>
               )}
             </section>
+
+            <MemoryPanel memory={memory} home={home} />
           </>
         )}
       </div>

@@ -1,7 +1,8 @@
-import type { ProgressEvent, SessionSummary } from '../../../shared/sessions'
+import { useEffect, useState } from 'react'
+import type { ExportCheck, ProgressEvent, RepoCheck, SessionSummary } from '../../../shared/sessions'
 import type { Screen } from '../state'
 import { useHomeDir } from '../hooks'
-import { formatBytes, MOD, plural, REVEAL_LABEL, sessionTitle, tildePath } from '../model/format'
+import { folderName, formatBytes, MOD, plural, REVEAL_LABEL, sessionTitle, tildePath } from '../model/format'
 import { type ProjectLabel, projectLabels, projectsOf } from '../model/scope'
 import { ErrorBanner, PathText, ProgressBar, Sheet } from './common'
 
@@ -17,6 +18,7 @@ interface Props {
 
 export function ExportSheet({ screen, sessions, progress, onConfirm, onClose }: Props) {
   const home = useHomeDir()
+  const check = useExportCheck(screen.kind === 'export-confirm' ? screen.keys : null)
   if (screen.kind === 'export-done') {
     const { result } = screen
     return (
@@ -74,14 +76,19 @@ export function ExportSheet({ screen, sessions, progress, onConfirm, onClose }: 
       <h2>Export {plural(chosen.length, 'session')}</h2>
       {screen.error && <ErrorBanner error={screen.error} />}
       <Contents sessions={chosen} labels={projectLabels(sessions)} />
+      {check && check.repos.length > 0 && <UnpushedWork repos={check.repos} home={home} />}
       <p>The archive holds each full transcript, unredacted. Anyone with the file can read:</p>
       <ul className="bullets">
         <li>the account email and account ids recorded in the session</li>
         <li>system prompts and every message</li>
         <li>contents of files and output of commands the agent read</li>
         <li>this computer's name and each project's git remote address</li>
+        {check && check.memoryNotes > 0 && <li>{plural(check.memoryNotes, 'project memory note')} Claude Code saved about these projects</li>}
       </ul>
-      <p className="dim">The archive never includes credentials, auth tokens, settings, prompt history, or your project files. Push or copy the project so the other computer has your latest changes.</p>
+      <p className="dim">
+        The archive never includes credentials, auth tokens, settings, prompt history, or your project files.
+        {check === null ? ' Checking each project for work that is not pushed…' : check.repos.length === 0 && ' Push or copy the project so the other computer has your latest changes.'}
+      </p>
       {live.length > 0 && (
         <p className="note">
           {live.length === 1 ? 'The session marked Live is' : `The ${live.length} sessions marked Live are`} running now. The archive gets a snapshot that ends at the last
@@ -98,6 +105,49 @@ export function ExportSheet({ screen, sessions, progress, onConfirm, onClose }: 
       </div>
     </Sheet>
   )
+}
+
+/** Null until main answers, and when the check fails, because the sheet works without it. */
+function useExportCheck(keys: readonly SessionSummary['key'][] | null): ExportCheck | null {
+  const [check, setCheck] = useState<ExportCheck | null>(null)
+  const id = keys?.join('\n') ?? null
+  useEffect(() => {
+    if (!keys) return
+    let current = true
+    void window.api.checkExport([...keys]).then((result) => current && setCheck(result.ok ? result.value : null))
+    return () => {
+      current = false
+    }
+  }, [id])
+  return check
+}
+
+function UnpushedWork({ repos, home }: { repos: readonly RepoCheck[]; home: string }) {
+  return (
+    <section className="unpushed" aria-labelledby="unpushed-heading">
+      <h3 id="unpushed-heading">{repos.length === 1 ? '1 project has' : `${repos.length} projects have`} work the other computer cannot pull</h3>
+      <p>The archive holds sessions, not code. Commit and push each project, or copy its folder.</p>
+      <ul className="unpushed-list">
+        {repos.map((repo) => (
+          <li key={repo.folder}>
+            <span className="unpushed-name">{folderName(repo.folder)}</span>
+            <code className="unpushed-path truncate" title={repo.folder}>
+              {tildePath(repo.folder, home)}
+            </code>
+            <span className="unpushed-problem">{repoProblem(repo)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function repoProblem({ changedFiles, unpushedCommits }: RepoCheck): string {
+  const parts = [
+    ...(changedFiles > 0 ? [`${plural(changedFiles, 'changed file')} not committed`] : []),
+    ...(unpushedCommits === null ? ['no remote, so copy the folder'] : unpushedCommits > 0 ? [`${plural(unpushedCommits, 'commit')} not pushed`] : []),
+  ]
+  return parts.join(', ')
 }
 
 /** What leaves this computer, by project, so the user can check the pick before saving. */

@@ -10,6 +10,8 @@ import {
   type ImportWarning,
   isAtOrUnder,
   mapPath,
+  type MemoryImportOutcome,
+  type MemoryImportPreview,
   type PathMapping,
   type SessionImportOutcome,
   type SessionKey,
@@ -163,7 +165,11 @@ export function runSummary(preview: ImportPreview | null, requests: readonly Imp
           ? `Replace ${plural(replaces, 'session')}`
           : `Import ${imports} · replace ${replaces}`
   const verbs = [...(updates > 0 ? ['Update'] : []), ...(replaces > 0 ? ['Replace'] : [])]
-  const backups = verbs.length === 0 ? null : verbs.length === 1 ? `${verbs[0]} keeps a backup of the copy it replaces.` : 'Update and Replace keep a backup of the copy they replace.'
+  const sessionBackups = verbs.length === 0 ? null : verbs.length === 1 ? `${verbs[0]} keeps a backup of the copy it replaces.` : 'Update and Replace keep a backup of the copy they replace.'
+  const indexBackup = preview?.memory.some((entry) => entry.indexUpdated && !entry.problem && entry.sessions.some((key) => requests.some((request) => request.key === key)))
+    ? 'Adding lines to MEMORY.md keeps a backup of it.'
+    : null
+  const backups = [sessionBackups, indexBackup].filter(Boolean).join(' ') || null
   return { label, backups }
 }
 
@@ -343,4 +349,32 @@ export function describeOutcome(outcome: SessionImportOutcome): string | null {
         ? `${outcome.error} Agent Session Mover rolled back every change for this session.`
         : `${outcome.error} Rollback did not finish. Agent Session Mover retries it at the next launch.`
   }
+}
+
+/** A project's notes as one row: the badge the session rows use, and a line on what import does. */
+export function memoryRow(memory: MemoryImportPreview | MemoryImportOutcome): { badge: Badge; text: string } {
+  const status = 'status' in memory ? memory.status : null
+  const done = status !== null
+  if (status === 'failed') return { badge: { label: 'Failed', tone: 'bad' }, text: `No notes were added. ${memory.problem ?? ''}`.trim() }
+  if (memory.problem) {
+    // Without a folder the user has a choice to make, so only something in the way reads as an error.
+    const tone = memory.targetFolder ? 'bad' : 'neutral'
+    return { badge: { label: 'Blocked', tone }, text: `${done ? 'No notes were added.' : 'Adds no notes.'} ${memory.problem}` }
+  }
+  const kept = memory.kept > 0 ? `${done ? 'Kept' : 'Keeps'} this computer's copy of ${plural(memory.kept, 'note')} that ${memory.kept === 1 ? 'differs' : 'differ'}.` : ''
+  if (memory.added > 0) {
+    const listed = memory.indexUpdated ? ` and ${done ? 'listed' : 'lists'} ${memory.added === 1 ? 'it' : 'them'} in MEMORY.md here` : ''
+    const text = `${done ? 'Added' : 'Adds'} ${plural(memory.added, 'note')}${listed}.${kept && ` ${kept}`}`
+    return { badge: done ? { label: 'Added', tone: 'good' } : { label: 'Add', tone: 'good' }, text }
+  }
+  if (kept) return { badge: { label: done ? 'Kept' : 'Keep', tone: 'neutral' }, text: kept }
+  return { badge: { label: 'Identical', tone: 'neutral' }, text: 'This computer already has every note.' }
+}
+
+/** The memory part of the verdict line, so a blocked project is not found only at the bottom of the screen. */
+export function memoryVerdict(memory: readonly MemoryImportPreview[]): { text: string; blocked: boolean } | null {
+  const added = memory.reduce((sum, entry) => sum + (entry.problem ? 0 : entry.added), 0)
+  const blocked = memory.filter((entry) => entry.problem).length
+  if (blocked > 0) return { text: `notes for ${plural(blocked, 'project')} blocked`, blocked: true }
+  return added > 0 ? { text: `${plural(added, 'note')} will be added`, blocked: false } : null
 }

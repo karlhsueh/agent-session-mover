@@ -1,9 +1,11 @@
 import path from 'node:path'
-import type { AgentId, ExportResult, ProgressEvent, SessionKey } from '../../shared/sessions'
+import type { AgentId, ExportCheck, ExportResult, ProgressEvent, SessionKey, SessionSummary } from '../../shared/sessions'
 import { parseSessionKey } from '../../shared/sessions'
 import { type BlobSource, writeArchive } from '../archive/archive'
-import { MANIFEST_FORMAT, MANIFEST_VERSION, type Manifest, type ManifestSession, type Sha256 } from './manifest'
+import { MANIFEST_FORMAT, type Manifest, type ManifestSession, type Sha256 } from './manifest'
+import { collectMemories, countMemoryNotes } from './memory'
 import { readComputerName, readRepos } from './origin'
+import { checkRepos } from './repo-check'
 import { type ProviderEnv, type ProviderRegistry, shareReads } from './provider'
 
 export interface CoreContext {
@@ -46,9 +48,14 @@ export async function exportSessions(
     }
   }
 
+  const { memories, blobs: notes } = await collectMemories(context.providers, context.env, sessions)
+  for (const note of notes) {
+    if (!blobs.has(note.sha256)) blobs.set(note.sha256, note)
+  }
+
   const manifest: Manifest = {
     format: MANIFEST_FORMAT,
-    version: MANIFEST_VERSION,
+    version: memories.length > 0 ? 2 : 1,
     createdAt: new Date().toISOString(),
     appVersion: context.appVersion,
     source: {
@@ -60,6 +67,7 @@ export async function exportSessions(
       repos: await readRepos(new Set(sessions.flatMap((session) => [...(session.cwd ? [session.cwd] : []), ...session.cwds]))),
     },
     sessions,
+    memories,
   }
   const bytes = await writeArchive(destPath, manifest, blobs, (bytesDone, bytesTotal) =>
     onProgress?.({ operation: 'export', phase: 'write', bytesDone, bytesTotal }),
@@ -70,5 +78,13 @@ export async function exportSessions(
     fileCount: sessions.reduce((sum, session) => sum + session.files.length, 0),
     bytes,
     liveKeys,
+    memoryNotes: memories.reduce((sum, memory) => sum + memory.files.length, 0),
   }
+}
+
+/** What the export sheet shows before the user saves: the notes that go along, and repos with work to push. */
+export async function checkExport(context: CoreContext, sessions: readonly Pick<SessionSummary, 'agent' | 'cwd'>[]): Promise<ExportCheck> {
+  const folders = sessions.flatMap((session) => (session.cwd ? [session.cwd] : []))
+  const [memoryNotes, repos] = await Promise.all([countMemoryNotes(context.providers, context.env, sessions), checkRepos(new Set(folders), context.env.platform)])
+  return { memoryNotes, repos }
 }

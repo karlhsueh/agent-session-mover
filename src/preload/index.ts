@@ -5,6 +5,7 @@ import type { ProgressEvent } from '../shared/sessions'
 const api: DesktopApi = {
   listSessions: (agent) => ipcRenderer.invoke(CHANNELS.listSessions, agent),
   previewSession: (key) => ipcRenderer.invoke(CHANNELS.previewSession, key),
+  checkExport: (keys) => ipcRenderer.invoke(CHANNELS.checkExport, keys),
   exportSessions: (keys) => ipcRenderer.invoke(CHANNELS.exportSessions, keys),
   openArchive: () => ipcRenderer.invoke(CHANNELS.openArchive),
   previewImport: (token, mappings) => ipcRenderer.invoke(CHANNELS.previewImport, token, mappings),

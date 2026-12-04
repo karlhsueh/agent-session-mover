@@ -21,6 +21,9 @@ const ROLE_BY_FOLDER: Record<SidecarFolder, FileRole> = { subagents: 'subagent',
 export const claudeCodeProvider: Provider = {
   agent: AGENT,
 
+  // Claude Code names a project's memory folder after the git repo's top folder. See docs/session-storage.md.
+  memory: { dir: (folder) => joinStorePath('projects', encodeProjectDir(folder), 'memory'), index: 'MEMORY.md' },
+
   storeRoot({ env, homeDir }) {
     const configured = env.CLAUDE_CONFIG_DIR
     return path.resolve(configured ? configured.normalize('NFC') : path.join(homeDir, '.claude'))

@@ -189,8 +189,32 @@ export interface SessionImportPreview {
   warnings: ImportWarning[]
 }
 
+/** Claude Code's notes for one project in the archive, and what import does with them. */
+export interface MemoryImportPreview {
+  /** The project folder on the source computer. */
+  folder: string
+  /** The folder here whose memory gets the notes. Null until the user chooses a folder for the project. */
+  targetFolder: string | null
+  /** The archive's sessions from this project. The notes come along when any of them is imported. */
+  sessions: SessionKey[]
+  /** Notes this computer lacks. Import adds them. */
+  added: number
+  /** Notes that differ here. Import keeps this computer's copy. */
+  kept: number
+  unchanged: number
+  /**
+   * Both computers have a different index, the note that lists the others, and import adds to the
+   * copy here the lines for the notes it adds. The index then does not count as kept.
+   */
+  indexUpdated: boolean
+  /** Why import cannot write these notes, or null. */
+  problem: string | null
+}
+
 export interface ImportPreview {
   sessions: SessionImportPreview[]
+  /** One entry per project the archive has notes for. */
+  memory: MemoryImportPreview[]
 }
 
 export type SessionImportOutcome =
@@ -198,9 +222,16 @@ export type SessionImportOutcome =
   | { key: SessionKey; status: 'refused'; action: ImportAction }
   | { key: SessionKey; status: 'failed'; action: ImportAction; error: string; rolledBack: boolean }
 
+/** `refused`: `problem` says why nothing was written. `failed`: writing stopped and was undone. */
+export interface MemoryImportOutcome extends MemoryImportPreview {
+  status: 'imported' | 'unchanged' | 'refused' | 'failed'
+}
+
 export interface ImportResult {
   runId: string
   outcomes: SessionImportOutcome[]
+  /** Notes for the projects of the requested sessions. */
+  memory: MemoryImportOutcome[]
   /** This run's backup folder, or null when no session replaced a file. */
   backupDir: string | null
 }
@@ -212,6 +243,25 @@ export interface ExportResult {
   bytes: number
   /** Sessions that were live during export. Their snapshot ends at the last complete line. */
   liveKeys: SessionKey[]
+  /** Project memory notes in the archive. */
+  memoryNotes: number
+}
+
+/** A project repo whose latest work the other computer will not get from its remote. */
+export interface RepoCheck {
+  folder: string
+  /** Files with changes not committed, new files included. */
+  changedFiles: number
+  /** Commits that no remote has. Null when the repo has no remote. */
+  unpushedCommits: number | null
+}
+
+/** What the export sheet tells the user before they save. */
+export interface ExportCheck {
+  /** Project memory notes the archive will hold. */
+  memoryNotes: number
+  /** Only the repos with something to push. Empty when git is not installed. */
+  repos: RepoCheck[]
 }
 
 /**

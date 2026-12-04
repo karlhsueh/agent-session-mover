@@ -39,6 +39,17 @@ export async function readRepos(folders: Iterable<string>): Promise<ManifestRepo
   return [...byRoot.values()].filter((repo): repo is ManifestRepo => repo !== null)
 }
 
+/**
+ * The folder an agent treats as the project for `folder`: the top of its git repo, the main working
+ * tree for a linked worktree, or `folder` itself outside a repo.
+ */
+export async function projectFolder(folder: string): Promise<string> {
+  const root = await repoRoot(folder).catch(() => null)
+  if (!root) return folder
+  const common = await commonGitDir(root.gitPath).catch(() => null)
+  return common && path.basename(common) === '.git' ? path.dirname(common) : root.dir
+}
+
 /** The nearest folder at or above `folder` that has a `.git` entry. */
 async function repoRoot(folder: string): Promise<{ dir: string; gitPath: string } | null> {
   let current = path.resolve(folder)
@@ -54,6 +65,10 @@ async function repoRoot(folder: string): Promise<{ dir: string; gitPath: string 
 
 /** `.git` is a folder, or a file naming one (`gitdir:`) for a worktree or submodule, whose `commondir` holds the config. */
 async function configPath(gitPath: string): Promise<string> {
+  return path.join(await commonGitDir(gitPath), 'config')
+}
+
+async function commonGitDir(gitPath: string): Promise<string> {
   let gitDir = gitPath
   if ((await stat(gitPath)).isFile()) {
     const pointer = (await readFile(gitPath, 'utf8')).match(/^gitdir:\s*(.+?)\s*$/m)
@@ -62,7 +77,7 @@ async function configPath(gitPath: string): Promise<string> {
   }
   const common = await readFile(path.join(gitDir, 'commondir'), 'utf8').catch(() => null)
   if (common?.trim()) gitDir = path.resolve(gitDir, common.trim())
-  return path.join(gitDir, 'config')
+  return gitDir
 }
 
 async function readRemote(gitPath: string): Promise<string | null> {

@@ -102,7 +102,7 @@ try {
   assert.equal(await page.title(), 'Agent Session Mover', 'window has the default title')
   assert.deepEqual(
     await page.evaluate('Object.keys(window.api)'),
-    ['listSessions', 'previewSession', 'exportSessions', 'openArchive', 'previewImport', 'previewArchiveSession', 'runImport', 'createFolder', 'onProgress', 'storeRoots', 'chooseFolder', 'revealExport', 'revealBackups', 'copyText', 'homeDir', 'onUpdateStatus', 'updateStatus', 'downloadUpdate', 'installUpdate'],
+    ['listSessions', 'previewSession', 'checkExport', 'exportSessions', 'openArchive', 'previewImport', 'previewArchiveSession', 'runImport', 'createFolder', 'onProgress', 'storeRoots', 'chooseFolder', 'revealExport', 'revealBackups', 'copyText', 'homeDir', 'onUpdateStatus', 'updateStatus', 'downloadUpdate', 'installUpdate'],
     'window.api exposes exactly the declared capabilities',
   )
   assert.deepEqual(await page.evaluate('[typeof process, typeof require]'), ['undefined', 'undefined'], 'page has no process or require')
@@ -265,7 +265,8 @@ try {
   const confirm = page.getByRole('dialog', { name: `Export ${fixtures.length} sessions` })
   await confirm.waitFor()
   assert.match((await confirm.textContent()) ?? '', /account email/, 'export confirm warns about private content')
-  assert.match((await confirm.textContent()) ?? '', /or your project files\. Push or copy the project/, 'export confirm reminds that project files travel separately')
+  await confirm.getByText('Push or copy the project', { exact: false }).waitFor()
+  assert.match((await confirm.textContent()) ?? '', /or your project files\. Push or copy the project/, 'export confirm reminds that project files travel separately once the git check finds nothing unpushed')
   assert.match((await confirm.textContent()) ?? '', /payment client/, 'export confirm lists the live session it will snapshot')
   assert.match((await confirm.textContent()) ?? '', /From 7 projects, with 8 subagents\./, 'export confirm counts the projects and subagents leaving')
   assert.equal(await confirm.locator('.export-project').count(), 7, 'export confirm groups the sessions by project')

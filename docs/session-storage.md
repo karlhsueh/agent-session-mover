@@ -42,10 +42,12 @@ The store root is `$CLAUDE_CONFIG_DIR`, or `~/.claude` when that is unset. On Wi
 | Transcript | `projects/<enc>/<sessionId>.jsonl` | Yes | The only file a resume needs. Verified. |
 | Subagent transcripts | `projects/<enc>/<sessionId>/subagents/agent-*.jsonl` and `agent-*.meta.json` | Yes | Not needed for the main resume. |
 | Tool-result spill files | `projects/<enc>/<sessionId>/tool-results/*` | Yes | The transcript points at them by absolute path. |
+| Project memory | `projects/<enc>/memory/*`, where `<enc>` names the git repo's top folder | Yes | Claude Code's notes about the project, shared by every session in it. A linked worktree uses its main working tree, and a folder outside a repo uses itself. Only regular files at the top of `memory/`, up to 1 MiB each. |
 | File checkpoints | `file-history/<sessionId>/` | No | Needed only for `/rewind`. Holds full file contents. |
 | Prompt history | `history.jsonl` | No | Feeds the up-arrow only. |
 | Set-aside copies | `*.orphaned-*`, `*.superseded-*` | No | Claude Code hides them. |
 | Credentials, config, runtime state | Keychain item `Claude Code-credentials`, `.credentials.json`, `~/.claude.json`, `backups/`, `sessions/`, `shell-snapshots/`, `session-env/`, `paste-cache/` | Never | Secrets, account data, or machine-local state. |
+| Skills, plugins, settings | `skills/`, `plugins/`, `agents/`, `commands/`, `settings.json`, `CLAUDE.md` | Never | User-level, shared by every project. Skills and plugins can run code, and settings can hold tokens. A project's own copies in its repo move with the repo. |
 | Desktop list metadata | `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_*.json` | No | Holds the desktop app's own title and list state. |
 
 ### Project folder name

@@ -15,6 +15,7 @@ const preview: ImportPreview = {
       [6, { kind: 'blocked', reason: 'live', message: 'm' }],
     ] as const
   ).map(([n, action]) => ({ key: key(n), action, targetCwd: null, warnings: [] })),
+  memory: [],
 }
 
 describe('what the import screen sends', () => {
@@ -97,7 +98,7 @@ describe('the import verdict', () => {
 
   it('names a replace that sets aside newer messages here on its own', () => {
     const ahead: ImportAction = { ...conflict, reason: 'target-newer' }
-    const risky: ImportPreview = { sessions: [{ key: key(1), action: ahead, targetCwd: null, warnings: [] }, { key: key(2), action: conflict, targetCwd: null, warnings: [] }] }
+    const risky: ImportPreview = { sessions: [{ key: key(1), action: ahead, targetCwd: null, warnings: [] }, { key: key(2), action: conflict, targetCwd: null, warnings: [] }], memory: [] }
     expect(verdict(risky, new Set(), new Map([[key(1), 'replace']])).map((part) => [part.kind, part.text])).toEqual([
       ['replace-newer', '1 will replace a copy with newer messages'],
       ['keep', "1 differs, keeping this computer's copy"],

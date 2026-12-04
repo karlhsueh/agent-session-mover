@@ -17,7 +17,7 @@ read_when:
 
 An archive is one `*.agentsessions` file, a gzip-compressed ustar tar. The first entry is `manifest.json`. Every other entry is `blobs/<sha256>`, one per distinct file content, so two sessions that share a file store it once.
 
-The manifest (`src/main/core/manifest.ts`) is version 1:
+The manifest (`src/main/core/manifest.ts`) is version 1 or 2. Version 2 adds `memories`. Export writes version 2 only when the archive holds notes, so an archive without them still opens in 0.2.1 and earlier, which accept only version 1. The reader accepts both, and reads `memories` as `[]` in version 1.
 
 ```json
 {
@@ -37,6 +37,9 @@ The manifest (`src/main/core/manifest.ts`) is version 1:
       "createdAt": "…", "lastActivity": "…", "cliVersion": "2.1.319", "gitBranch": "main",
       "files": [{ "role": "transcript", "path": "projects/-Users-alice-proj/<uuid>.jsonl", "sha256": "…", "size": 1234, "mtimeMs": 0 }]
     }
+  ],
+  "memories": [
+    { "agent": "claude-code", "folder": "/Users/alice/proj", "files": [{ "name": "MEMORY.md", "sha256": "…", "size": 140, "mtimeMs": 0 }] }
   ]
 }
 ```
@@ -57,7 +60,7 @@ The manifest (`src/main/core/manifest.ts`) is version 1:
 
 - The file is not gzip, the tar is truncated, or data follows the end-of-archive marker.
 - An entry is not a regular file (symlinks, directories, pax and GNU headers), uses the ustar name prefix, or has a bad header checksum.
-- The first entry is not `manifest.json`, or the manifest fails `parseManifest`. The manifest check covers the version and format, unknown agents and roles, a role under the wrong agent, absolute paths, `.` and `..`, empty segments, backslashes, NUL, characters outside `[A-Za-z0-9_.@+=-]`, duplicate sessions or paths, malformed hashes, and one hash listed with two sizes.
+- The first entry is not `manifest.json`, or the manifest fails `parseManifest`. The manifest check covers the version and format, unknown agents and roles, a role under the wrong agent, absolute paths, `.` and `..`, empty segments, backslashes, NUL, characters outside `[A-Za-z0-9_.@+=-]`, duplicate sessions or paths, malformed hashes, and one hash listed with two sizes. A note name must be one store path segment that does not start with `.`, and two names in one project may not differ only in case.
 - A later entry is not `blobs/<sha256>` for a hash the manifest names, repeats a blob, has the wrong size, or does not match its hash.
 - A blob the manifest names is missing.
 - A limit in `ArchiveLimits` is exceeded: manifest bytes, bytes per entry, total bytes (checked against the manifest and while unpacking, which stops gzip bombs), or the entry count.
@@ -190,6 +193,12 @@ The UI renders `ImportAction` from `src/shared/sessions.ts` directly. Conflict a
 
 The result screen (`model/result.ts`) is a checklist per project folder. Each folder that import wrote to gets a panel with its path, the branches its sessions were on, and whether the folder exists here. A folder that does not exist yet leads, with a hint to clone the repo and check out its branch, since the archive records no repo URL. Under it are the sessions with their resume commands. Sessions import did not write (identical, a conflict kept as it is here, blocked, or unticked) stay in a folded line below, so the result accounts for every session in the archive. `runImport` returns outcomes only for the sessions it was sent, so the renderer takes the others from the plan the user ran. The result screen's one exit, Back to sessions, sits in its header.
 
+### Project memory
+
+A provider with a `memory` layout keeps notes per project folder. Claude Code keeps them in `projects/<enc>/memory/` and names the folder after the git repo's top folder. Export finds that folder for each session with `projectFolder` in `origin.ts` and carries its top-level regular files. A file over 1 MiB, a hidden file, a subfolder, or a symlink stays behind. `suggestMappings` lists each memory folder beside the session folders, because a repo's top folder can sit above every folder a session started in.
+
+`planMemory` in `memory.ts` maps the project folder and compares each note with the file at the same name here. It adds a note this computer lacks, and leaves one that is identical or different alone. When both computers have an index (`MEMORY.md`) and they differ, import appends to the copy here each line of the archive's index that links a note it adds, so Claude Code finds the new notes. The old index goes to the backup folder. A project with no mapping, or a memory folder that resolves outside the store, is refused with a message. `previewImport` returns one `MemoryImportPreview` per project in the archive, and the import screen shows those whose sessions are ticked. `runImport` writes a project's notes after its sessions, and only when one of its sessions is on this computer afterward. Each project's notes are one journaled transaction through `executePlan`.
+
 ## Executing an import
 
 `executePlan` in `executor.ts` imports one session as one transaction. A failure in one session does not undo sessions that already committed in the same run.
@@ -224,12 +233,13 @@ Tests inject a `Fault` (`{ afterWrites, mode: 'error' | 'crash' }`). `error` exe
 | Call | Main does |
 | --- | --- |
 | `listSessions(agent)` | Lists one agent's store, reading only files that changed since the last pass. It returns that agent's `SessionList`. A store that fails goes in `problems`. The renderer asks for every agent at once and shows each as it answers. |
+| `checkExport(keys)` | Read-only. Looks the keys up in the last listing and returns how many project memory notes the archive would hold, and each repo with files not committed, commits no remote has, or no remote. It runs `git status --porcelain` and `git rev-list --count HEAD --not --remotes` with optional locks and the fsmonitor hook off. Without git, or on macOS without the command line tools, it returns no repos. |
 | `exportSessions(keys)` | Validates the keys, shows the save dialog, and writes the archive. It returns `cancelled`, or `saved` with counts and `liveKeys`. The UI should warn about live sessions and private content. |
 | `openArchive()` | Shows the open dialog, verifies and stages the archive, and returns a token, an `ArchiveSummary`, and suggested `PathMapping`s. Only one archive is open at a time, so opening another closes the previous one. |
-| `previewImport(token, mappings)` | Sends `preview` progress while it plans. Returns an `ImportAction`, the target cwd, and warnings (`target-cwd-missing`, `hidden-from-picker`) for every session in the archive. |
+| `previewImport(token, mappings)` | Sends `preview` progress while it plans. Returns an `ImportAction`, the target cwd, and warnings (`target-cwd-missing`, `hidden-from-picker`) for every session in the archive, and a `MemoryImportPreview` for each project with notes. |
 | `previewSession(key)` | Validates the key and previews that session's main transcript on this machine. It returns `SessionPreview`, which is `unavailable` when the session is no longer here. |
 | `previewArchiveSession(token, key)` | Validates both and previews the session's transcript from the open archive's staged blob. A key the archive does not hold is `invalid-input`. |
-| `runImport(token, mappings, requests)` | Takes one `ImportRequest` per session, `{ key, onConflict: 'skip' \| 'replace' }`. Plans again, then imports each one. A session that plans as a conflict is replaced only when its request says `replace`, and is `refused` otherwise. It returns one `SessionImportOutcome` per request: `created`, `updated` or `replaced` (with the backup folder), `skipped`, `refused`, or `failed` (with `rolledBack`). The result also names the run's backup folder, or `null` when nothing was replaced. |
+| `runImport(token, mappings, requests)` | Takes one `ImportRequest` per session, `{ key, onConflict: 'skip' \| 'replace' }`. Plans again, then imports each one. A session that plans as a conflict is replaced only when its request says `replace`, and is `refused` otherwise. It returns one `SessionImportOutcome` per request: `created`, `updated` or `replaced` (with the backup folder), `skipped`, `refused`, or `failed` (with `rolledBack`). The result also lists a `MemoryImportOutcome` per project whose notes were planned, and names the run's backup folder, or `null` when nothing was replaced. |
 | `createFolder(token, target)` | Validates the token and that `target` is an absolute path, then creates the folder and any missing parents (`mkdir -p`). An existing folder is left as it is. A file in the way, a denied permission, or a read-only disk is `io` with a short message the mapping row shows. The import screen offers it as **Create folder** on a mapping whose folder does not exist yet, then plans again. |
 | `storeRoots()` | Returns the store folder each provider reads, for the empty state. |
 | `chooseFolder(startIn)` | Shows the folder picker for a path mapping and returns the chosen folder, or `null`. |
@@ -246,7 +256,7 @@ Only one export, open, preview, or import runs at a time. Another call returns `
 
 `test/discover-window.test.ts` checks that `readWindow` stays within its budget, that a long Claude transcript and a long Codex rollout (plain and `.jsonl.zst`) are listed from their head and tail with `cwdsComplete: false`, and that every session within the budget lists the same fields an export derives. `test/discovery-cache.test.ts` checks that a cached pass lists exactly what a full read lists, that an unchanged file is not read again (it is made unreadable and must still list), that a changed or replaced file is read again, and that a corrupt, outdated, or malformed cache is rebuilt. `test/discovery-progress.test.ts` checks the progress counts and the per-agent service call. `test/e2e/scan-ui.e2e.test.ts` slows the scan with `AGENT_SESSIONS_E2E_SCAN_PACE` and drives the progress panel, the status bar line, a preview during a scan, and refresh on focus, from the button, and with Cmd/Ctrl+R.
 
-`test/claude-preview.test.ts` and `test/codex-preview.test.ts` check each preview parser on synthetic transcripts, including a transcript over a reduced budget, where the skipped middle must not be counted. `test/preview-service.test.ts` checks the two IPC calls, their input validation, and that a preview runs while an export holds the lock. `test/create-folder.test.ts` checks that `createFolder` makes nested folders, leaves an existing folder and its files alone, rejects a relative or malformed path and a closed archive, and reports a file in the way or a denied permission. `test/origin.test.ts` builds a repo with a credentialed https remote and a worktree, and checks that export records the computer name and each remote without credentials or any other config value. `test/manifest.test.ts` rejects hostile names and remotes.
+`test/claude-preview.test.ts` and `test/codex-preview.test.ts` check each preview parser on synthetic transcripts, including a transcript over a reduced budget, where the skipped middle must not be counted. `test/preview-service.test.ts` checks the two IPC calls, their input validation, and that a preview runs while an export holds the lock. `test/create-folder.test.ts` checks that `createFolder` makes nested folders, leaves an existing folder and its files alone, rejects a relative or malformed path and a closed archive, and reports a file in the way or a denied permission. `test/origin.test.ts` builds a repo with a credentialed https remote and a worktree, and checks that export records the computer name and each remote without credentials or any other config value. `test/manifest.test.ts` rejects hostile names and remotes. `test/memory.test.ts` exports a repo's notes for a session in its subfolder, adds them on a computer without them, keeps a differing note, appends the new lines to a differing index with a backup, leaves notes behind when the session is refused, and rejects note names that are paths. `test/repo-check.test.ts` builds real repos with a bare remote and checks the counts `checkExport` reports.
 
 `test/fixtures/codex-store.ts` builds a synthetic Codex store: dated and archived rollouts, a `.jsonl.zst` rollout, a reverted thread with a `_<rolloutId>` file, a fork child and its `history_base` parent, a parent with two subagents (one with its own subagent) whose rollouts repeat the parent's history, an orphan subagent, generated images, `session_index.jsonl`, a writer lock, and the never-export files. `test/fixtures/codex-db.ts` creates `state_5.sqlite` with the real `threads` table, its triggers, and `thread_spawn_edges`. Codex rollback tests wrap the real provider so a fault fires right before or after a real effect.
 

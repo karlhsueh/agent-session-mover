@@ -3,8 +3,8 @@ import type { Manifest } from '../src/main/core/manifest'
 import { suggestMappings } from '../src/main/core/import'
 import { parseMappings } from '../src/main/ipc-input'
 
-function manifest(homeDir: string, sessions: { cwd: string; cwds: string[] }[], sep: '/' | '\\' = '/'): Manifest {
-  return { source: { homeDir, sep }, sessions } as unknown as Manifest
+function manifest(homeDir: string, sessions: { cwd: string; cwds: string[] }[], sep: '/' | '\\' = '/', memoryFolders: string[] = []): Manifest {
+  return { source: { homeDir, sep }, sessions, memories: memoryFolders.map((folder) => ({ agent: 'claude-code', folder, files: [] })) } as unknown as Manifest
 }
 
 const nowhere = () => false
@@ -14,6 +14,11 @@ describe('suggestMappings', () => {
     const repo = '/Users/a/Code/app'
     const archive = manifest('/Users/a', [{ cwd: repo, cwds: [repo, `${repo}/apps/web`, `${repo}/apps/web/src/app/stats`, `${repo}/packages/core`] }])
     expect(suggestMappings(archive, { homeDir: '/home/b', sep: '/', exists: nowhere })).toEqual([{ source: repo, target: '/home/b/Code/app' }])
+  })
+
+  it('lists the repo folder that holds a project\'s notes above the folder the session started in', () => {
+    const archive = manifest('/Users/a', [{ cwd: '/Users/a/Code/app/web', cwds: ['/Users/a/Code/app/web'] }], '/', ['/Users/a/Code/app'])
+    expect(suggestMappings(archive, { homeDir: '/home/b', sep: '/', exists: nowhere })).toEqual([{ source: '/Users/a/Code/app', target: '/home/b/Code/app' }])
   })
 
   it('lists a subfolder whose session started there when its project folder was never recorded', () => {

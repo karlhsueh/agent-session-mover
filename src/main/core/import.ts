@@ -12,6 +12,7 @@ import {
   type ImportRequest,
   type ImportResult,
   isAtOrUnder,
+  type MemoryImportOutcome,
   type PathMapping,
   type PreviewMessage,
   type ProgressEvent,
@@ -24,6 +25,7 @@ import { type ArchiveLimits, DEFAULT_LIMITS, extractArchive } from '../archive/a
 import { ExecutionError, executePlan, type Fault } from './executor'
 import type { CoreContext } from './export'
 import type { Manifest, ManifestSession, Sha256 } from './manifest'
+import { type MemoryPlan, planMemories } from './memory'
 import { mapPath, resolveInside, type StorePath, UnsafePathError, unlessMissing } from './paths'
 import { changesFor, type ComparedFile, planSession, relate, type SessionPlan } from './planner'
 import type { TranscriptPreview } from './preview'
@@ -88,7 +90,8 @@ function sessionInfo(session: ManifestSession): SessionInfo {
 }
 
 /**
- * Same path when it exists here, else the source home swapped for this home with separators converted.
+ * Covers every session folder and every project folder with notes. Each gets the same path when it
+ * exists here, else the source home swapped for this home with separators converted.
  * Between Windows and macOS or Linux, a folder outside the source home has no counterpart to guess,
  * so its target is empty and the user chooses one.
  */
@@ -97,7 +100,8 @@ export function suggestMappings(manifest: Manifest, here: { homeDir: string; sep
   const sameKind = sep === here.sep
   // Windows paths ignore case, and a session can record `c:\users\me` for the home `C:\Users\me`.
   const fold = (value: string) => (sep === '\\' ? value.toLowerCase() : value)
-  const cwds = new Set(manifest.sessions.flatMap((session) => [...(session.cwd ? [session.cwd] : []), ...session.cwds]))
+  // A project's notes are keyed by its repo's top folder, which can sit above every session's folder.
+  const cwds = new Set([...manifest.sessions.flatMap((session) => [...(session.cwd ? [session.cwd] : []), ...session.cwds]), ...manifest.memories.map((memory) => memory.folder)])
   const suggest = (source: string): PathMapping => {
     if (sameKind && here.exists(source)) return { source, target: source }
     if (!isAtOrUnder(fold(source), fold(homeDir), sep)) return { source, target: sameKind ? source : '' }
@@ -290,7 +294,8 @@ export async function previewImport(
       warnings: planned.inspection.warnings,
     })
   }
-  return { sessions }
+  const memory = await planMemories(context.providers, context.env, opened.manifest, resolved, blobReader(opened))
+  return { sessions, memory: memory.map((plan) => plan.preview) }
 }
 
 export interface RunImportOptions {
@@ -341,10 +346,38 @@ export async function runImport(
     done += 1
     finished += 2 * size
   }
+  // Notes follow only a session that is on this computer after the run, not one import refused or undid.
+  const requested = new Set<string>(outcomes.filter((outcome) => outcome.status !== 'refused' && outcome.status !== 'failed').map((outcome) => outcome.key))
+  const memory: MemoryImportOutcome[] = []
+  let memoryBackedUp = false
+  for (const plan of await planMemories(context.providers, context.env, opened.manifest, resolved, blobReader(opened), requested)) {
+    const outcome = await importMemory(plan, { runId, journalDir, backupDir, readBlob: blobReader(opened) })
+    memoryBackedUp ||= outcome.backedUp
+    memory.push(outcome.outcome)
+  }
   current = null
   report(bytesTotal)
-  const backedUp = outcomes.some((outcome) => 'backupDir' in outcome && outcome.backupDir !== null)
-  return { runId, outcomes, backupDir: backedUp ? backupDir : null }
+  const backedUp = memoryBackedUp || outcomes.some((outcome) => 'backupDir' in outcome && outcome.backupDir !== null)
+  return { runId, outcomes, memory, backupDir: backedUp ? backupDir : null }
+}
+
+async function importMemory(
+  plan: MemoryPlan,
+  run: { runId: string; journalDir: string; backupDir: string; readBlob: BlobReader },
+): Promise<{ outcome: MemoryImportOutcome; backedUp: boolean }> {
+  const { preview } = plan
+  if (preview.problem) return { outcome: { ...preview, status: 'refused' }, backedUp: false }
+  if (plan.writes.length === 0) return { outcome: { ...preview, status: 'unchanged' }, backedUp: false }
+  try {
+    const { backupDir } = await executePlan(
+      { writes: plan.writes, effects: [] },
+      { root: plan.root, provider: plan.provider, key: `memory-${plan.writes[0]!.file.path}`, journalDir: run.journalDir, backupDir: run.backupDir, readBlob: run.readBlob, runId: run.runId },
+    )
+    return { outcome: { ...preview, status: 'imported' }, backedUp: backupDir !== null }
+  } catch (error) {
+    if (!(error instanceof ExecutionError)) throw error
+    return { outcome: { ...preview, status: 'failed', problem: error.message }, backedUp: false }
+  }
 }
 
 async function importOne(

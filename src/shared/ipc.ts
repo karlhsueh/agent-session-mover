@@ -2,6 +2,7 @@ import type {
   AgentId,
   ArchiveSummary,
   ArchiveToken,
+  ExportCheck,
   ExportResult,
   ImportPreview,
   ImportRequest,
@@ -16,6 +17,7 @@ import type {
 export const CHANNELS = {
   listSessions: 'sessions:list',
   previewSession: 'sessions:preview',
+  checkExport: 'sessions:check-export',
   exportSessions: 'sessions:export',
   openArchive: 'archive:open',
   previewImport: 'import:preview',
@@ -70,6 +72,8 @@ export interface DesktopApi {
   listSessions(agent: AgentId): Promise<ApiResult<SessionList>>
   /** The Conversation preview of a session on this machine. */
   previewSession(key: SessionKey): Promise<ApiResult<SessionPreview>>
+  /** Project memory notes and unpushed git work for the sessions about to be exported. */
+  checkExport(keys: SessionKey[]): Promise<ApiResult<ExportCheck>>
   exportSessions(keys: SessionKey[]): Promise<ApiResult<ExportOutcome>>
   openArchive(): Promise<ApiResult<OpenArchiveOutcome>>
   previewImport(token: ArchiveToken, mappings: PathMapping[]): Promise<ApiResult<ImportPreview>>
